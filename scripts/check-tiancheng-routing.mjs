@@ -14,7 +14,8 @@ assert.match(section('private func identifyPlatform', 'func webView(_ webView'),
 assert.match(section('private func enterBrowserOnlyMode', 'func webView(_ webView'), /cancelNextScan\(\)[\s\S]*financialRefreshWorkItem\?\.cancel\(\)[\s\S]*browserOnly/);
 const native = fs.readFileSync(new URL('../Sources/SMSMonitorApp/TianchengLoginController.swift', import.meta.url), 'utf8');
 assert.doesNotMatch(native, /ScanScript|FinanceScript|URLSession|URLRequest|load\(/);
-assert.match(native, /self\.generation == epoch, self\.hasMatchingOrigin/);
+assert.match(native, /guard hasMatchingOrigin, let webView else/);
+assert.match(native, /callAsyncJavaScript[\s\S]*self\.generation == epoch, self\.callID == id[\s\S]*completion\(self\.hasMatchingOrigin \? try\? result\.get\(\) : nil\)/);
 assert.match(native, /submittedAt\) > 20/);
 assert.match(native, /kind == "totp", self\.stage != "totp"/);
 assert.match(native, /kind == "password", self\.stage\.isEmpty/);

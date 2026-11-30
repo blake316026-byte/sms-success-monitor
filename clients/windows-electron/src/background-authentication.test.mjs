@@ -69,3 +69,36 @@ periodic.generateCode=async()=>{currentProfile={...profile,username:'other'};ret
 await periodic.tick();assert.equal(periodicCalls.filter(x=>x.action==='submit').length,1,'Changed account must not receive OTP');
 await periodic.reset();assert.equal(periodicCalls.at(-1).action,'reset');
 console.log('PASS: periodic GA controller only submits proven session challenge, reads after uncertainty, never handles business gates, checks saved-account changes and resets explicitly');
+
+const tianchengLogin = fs.readFileSync(new URL('../../shared/auto-login/tiancheng-login.js', import.meta.url), 'utf8');
+const loginEvents = new Map();
+const pauseFlags = new Map();
+const control = { closest: () => control, matches: () => false, getClientRects: () => [1] };
+const form = {
+  getClientRects: () => [1],
+  querySelector: (selector) => ['input#operatorName', 'input#password'].includes(selector) ? control : null
+};
+const page = vm.createContext({
+  document: {
+    querySelector: (selector) => selector === '.admin-login' ? form : null,
+    addEventListener: (type, callback) => loginEvents.set(type, callback)
+  },
+  sessionStorage: {
+    getItem: (key) => pauseFlags.get(key),
+    setItem: (key, value) => pauseFlags.set(key, value),
+    removeItem: (key) => pauseFlags.delete(key)
+  },
+  getComputedStyle: () => ({ visibility: 'visible' })
+});
+vm.runInContext(tianchengLogin, page);
+loginEvents.get('pointerdown')({ target: control, isTrusted: true });
+loginEvents.get('keydown')({ key: 'Tab', target: control, isTrusted: true });
+assert.equal(page.smsTianchengLogin.snapshot().kind, 'password', 'focus navigation must not pause login');
+loginEvents.get('input')({ target: control, isTrusted: false });
+assert.equal(page.smsTianchengLogin.snapshot().kind, 'password');
+loginEvents.get('input')({ target: control, isTrusted: true });
+assert.equal(page.smsTianchengLogin.snapshot().kind, 'manual', 'manual edits must pause login');
+page.smsTianchengLogin.reset();
+loginEvents.get('keydown')({ key: 'Enter', target: control, isTrusted: true });
+assert.equal(page.smsTianchengLogin.snapshot().kind, 'manual', 'manual submission must pause login');
+console.log('PASS: Tiancheng focus navigation leaves password login active and manual edits or submission pause it');

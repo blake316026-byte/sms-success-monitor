@@ -57,10 +57,18 @@
 
   const markManualLogin = (event) => {
     if (!event.isTrusted) return;
-    if (isLoginControl(event.target)
-      || (event.type === 'pointerdown' && event.target === captchaImage())) {
+    const target = event.target;
+    if (event.type === 'pointerdown' && target === captchaImage()) {
       manualLoginActive = true;
+      return;
     }
+    if (!isLoginControl(target)) return;
+    const button = target.matches('button');
+    const editingKey = typeof event.key === 'string' && !event.metaKey && !event.ctrlKey && !event.altKey
+      && (event.key.length === 1 || ['Backspace', 'Delete'].includes(event.key));
+    if ((event.type === 'pointerdown' && button)
+      || (event.type === 'keydown' && (event.key === 'Enter' || (button ? event.key === ' ' : editingKey)))
+      || ((event.type === 'paste' || event.type === 'input') && !button)) manualLoginActive = true;
   };
 
   if (typeof document.addEventListener === 'function') {

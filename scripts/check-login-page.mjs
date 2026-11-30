@@ -76,6 +76,7 @@ const verifyButton = new FakeButton('Verify');
 const captchaImage = new FakeImage();
 const location = { pathname: '/dashboard' };
 let useUnnamedCaptcha = false;
+const loginEvents = new Map();
 
 const context = vm.createContext({
   console,
@@ -89,6 +90,7 @@ const context = vm.createContext({
   setTimeout,
   window: null,
   document: {
+    addEventListener(type, callback) { loginEvents.set(type, callback); },
     querySelector(selector) {
       if (selector.includes('#username')) return username;
       if (selector.includes('#password')) return password;
@@ -154,5 +156,15 @@ const totpResult = await context.smsLoginAutomation.submitTotp({ code: '287082' 
 assert.equal(totpResult.submitted, true);
 assert.equal(totp.value, '287082');
 assert.equal(verifyButton.clicked, true);
+
+location.pathname = '/login';
+loginEvents.get('pointerdown')({ type: 'pointerdown', target: username, isTrusted: true });
+loginEvents.get('keydown')({ type: 'keydown', key: 'Tab', target: username, isTrusted: true });
+assert.equal(context.smsLoginAutomation.loginIdentity().manual, false, 'focus navigation must not pause login');
+loginEvents.get('input')({ type: 'input', target: username, isTrusted: false });
+assert.equal(context.smsLoginAutomation.loginIdentity().manual, false);
+loginEvents.get('input')({ type: 'input', target: username, isTrusted: true });
+assert.equal(context.smsLoginAutomation.loginIdentity().manual, true, 'manual edits must pause login');
+assert.equal((await context.smsLoginAutomation.submitLogin({ username: 'fixture' })).manual, true);
 
 console.log('Login-page automation checks passed');

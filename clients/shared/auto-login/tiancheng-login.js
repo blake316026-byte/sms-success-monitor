@@ -13,7 +13,15 @@
   };
   for (const type of ['pointerdown', 'keydown', 'paste', 'input']) {
     document.addEventListener(type, (event) => {
-      if (event.isTrusted && event.target?.closest('.admin-login input, .admin-login button')) pause();
+      if (!event.isTrusted) return;
+      const control = event.target?.closest('.admin-login input, .admin-login button');
+      if (!control) return;
+      const button = control.matches('button');
+      const editingKey = typeof event.key === 'string' && !event.metaKey && !event.ctrlKey && !event.altKey
+        && (event.key.length === 1 || ['Backspace', 'Delete'].includes(event.key));
+      if ((type === 'pointerdown' && button)
+        || (type === 'keydown' && (event.key === 'Enter' || (button ? event.key === ' ' : editingKey)))
+        || ((type === 'paste' || type === 'input') && !button)) pause();
     }, true);
   }
   const detect = () => Boolean(root())
