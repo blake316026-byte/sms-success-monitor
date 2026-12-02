@@ -1003,8 +1003,8 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
       self.openIndependentWindow(for: page, at: point)
     }
     workspaceContainer.tabBar.onOpenIndependent = { [weak self] index in
-      guard let self, self.visiblePageIndices.indices.contains(index) else { return }
-      self.openIndependentWindow(for: self.pages[self.visiblePageIndices[index]])
+      guard let self, self.pages.indices.contains(index) else { return }
+      self.openIndependentWindow(for: self.pages[index])
     }
     workspaceContainer.tabBar.onToggleDetached = { [weak self] index in
       guard let self, self.pages.indices.contains(index) else { return }
@@ -1296,7 +1296,7 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     guard let origin = PlatformWindowSession.origin(page.startURL) else { NSSound.beep(); return }
     let existing = independentWindows.values.filter { $0.credentialID == page.credentialID }
     let number = (existing.map(\.number).max() ?? 1) + 1
-    let copy = PlatformIndependentWindow(source: page, country: country(for: page), number: number, uiDelegate: self)
+    let copy = PlatformIndependentWindow(source: page, country: "", number: number, uiDelegate: self)
     let id = copy.controller.controlID
     independentWindows[id] = copy
     copy.controller.onReturn = { [weak self] in self?.closeIndependentWindow(id) ?? false }
@@ -1399,7 +1399,7 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
       frame.origin.y=max(visible.minY,min(point.y-frame.height+24,visible.maxY-frame.height))
       panel.setFrame(frame,display:false)
     } else { panel.center() }
-    if !isCountryTest {
+    if !isLayoutTest {
       if activate { panel.makeKeyAndOrderFront(nil) }
       else { panel.order(.below, relativeTo:window.windowNumber) }
     }

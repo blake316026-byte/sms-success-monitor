@@ -52,22 +52,15 @@ extension PlatformWorkspaceController {
       }
       require(false,"fixture timed out")
     }
-    let suite="SMSMonitor.DetachedTests." + UUID().uuidString
-    let defaults=UserDefaults(suiteName:suite)!
-    defer { defaults.removePersistentDomain(forName:suite) }
     if let rawURL = ProcessInfo.processInfo.environment["SMS_MONITOR_COPY_FIXTURE_URL"], let url = URL(string: rawURL) {
-      let descriptors = ["Billis", "Other"].map { name in
+      let descriptors = ["Fixture", "Other"].map { name in
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         return MonitoredPlatformPage(configuration: MonitorConfiguration(id: name, displayName: name, targetURL: url,
           sampleLimit: 300, scanInterval: 60, alertThreshold: 0.5), webView: WKWebView(frame: .zero, configuration: config))
       }
-      let entries = Dictionary(uniqueKeysWithValues: descriptors.map {
-        ($0.configuration.id, WorkspaceCountryEntry(source: WorkspaceCountry.source(url), country: "PH"))
-      })
-      defaults.set(try JSONEncoder().encode(entries), forKey: WorkspaceCountry.cacheKey)
       let workspace = PlatformWorkspaceController(sampleLimit: 300, monitoredPages: descriptors,
-        credentialStore: LocalCredentialStore(), countryDefaults: defaults, isCountryTest: true)
+        credentialStore: LocalCredentialStore(), isLayoutTest: true)
       workspace.window.orderFront(nil)
       defer { workspace.window.orderOut(nil) }
       let source = workspace.pages[0], original = source.webView

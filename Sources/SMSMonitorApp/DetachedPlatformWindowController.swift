@@ -113,11 +113,8 @@ final class DetachedPlatformWindowController: NSWindowController, NSWindowDelega
     reload.image = NSImage(systemSymbolName:view?.isLoading == true ? "xmark" : "arrow.clockwise",accessibilityDescription:"刷新或停止")
   }
   private static func title(name: String, country: String, copyNumber: Int?) -> String {
-    let identity = name + " · " + countryName(country)
+    let identity = country.isEmpty ? name : name + " · " + country
     return copyNumber.map { identity + " · 窗口 \($0)" } ?? identity
-  }
-  private static func countryName(_ code:String) -> String {
-    WorkspaceCountry.codes.firstIndex(of:code).map { WorkspaceCountry.names[$0] } ?? code
   }
   @objc private func goBack() {
     guard let view=webView?(), !PlatformPageOperationActivity.isInUse(view) else { NSSound.beep(); return }
