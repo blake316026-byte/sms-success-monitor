@@ -11,7 +11,7 @@ public enum TOTPSecretPolicy {
     }
   }
 
-  private static func extractedSecret(from value: String) -> String? {
+  public static func extractedSecret(from value: String) -> String? {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     guard trimmed.lowercased().hasPrefix("otpauth://") else { return trimmed }
