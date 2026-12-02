@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import SMSMonitorCore
 import WebKit
 
 @main
@@ -104,17 +105,32 @@ enum GoogleAuthenticatorCheck {
     let business = await inspect(view, base)
     require(business == nil, "business-page images cannot be imported as enrollment QR codes")
 
-    let secret = NSSecureTextField(frame: .zero)
+    let secretControl = AutoLoginSecretField(frame: NSRect(x: 0, y: 0, width: 315, height: 26), label: "Google 密钥")
+    let secret = secretControl.secureField
     let name = NSTextField(string: "fixture")
-    let panel = GoogleAuthenticatorPanel(secret: secret, username: name,
+    let pasteboard = NSPasteboard.withUniqueName()
+    let panel = GoogleAuthenticatorPanel(secret: secretControl, username: name,
+      pasteboard: pasteboard,
       generate: { key, _, completion in completion(.success(key == payload ? "314159" : "271828")) },
       readQR: { completion in completion(payload) })
     panel.start()
     require(secret.stringValue == payload && panel.code.stringValue == "314159" &&
       panel.detail.stringValue.contains("秒后更新") && panel.notice.stringValue.contains("Fixture:test"),
       "an open settings sheet stages the QR and shows a code and countdown")
+    require(pasteboard.string(forType: .string) == nil && panel.copyButton.isEnabled,
+      "a calculated code is available for explicit copy without writing it automatically")
+    panel.copyButton.performClick(nil)
+    require(pasteboard.string(forType: .string) == "314159" && panel.copyButton.title == "已复制",
+      "copy writes the six-digit verification code")
+    pasteboard.clearContents()
+    pasteboard.setString("other clipboard contents", forType: .string)
+    secret.stringValue = "GEZDGNBVGY3TQOJQ"
+    panel.copyButton.performClick(nil)
+    require(pasteboard.string(forType: .string) == "other clipboard contents",
+      "a code calculated before the secret was edited cannot be copied")
     panel.stop()
-    require(panel.code.stringValue == "—", "closing the sheet clears the displayed code")
+    require(panel.code.stringValue == "—" && !panel.copyButton.isEnabled,
+      "closing the sheet clears the displayed code and disables copying")
     secret.stringValue = ""
     panel.start(enrollmentPayload: payload)
     require(secret.stringValue == payload && panel.code.stringValue == "314159", "automatic enrollment opens with the QR and code populated")
@@ -124,5 +140,124 @@ enum GoogleAuthenticatorCheck {
     require(secret.stringValue == "GEZDGNBVGY3TQOJQ" && panel.code.stringValue == "271828",
       "existing secrets display codes without being overwritten")
     panel.stop()
+
+    let passwordControl = AutoLoginSecretField(frame: NSRect(x: 20, y: 60, width: 410, height: 26), label: "密码", canEditWhenShown: true)
+    let keyControl = AutoLoginSecretField(frame: NSRect(x: 20, y: 20, width: 315, height: 26), label: "Google 密钥", canEditWhenShown: true) {
+      TOTPSecretPolicy.extractedSecret(from: $0) ?? $0
+    }
+    let host = NSView(frame: view.frame)
+    window.contentView = host
+    host.addSubview(passwordControl)
+    host.addSubview(keyControl)
+    func revealControls(_ control: AutoLoginSecretField) -> (NSButton, NSTextField) {
+      let button = control.subviews.compactMap { $0 as? NSButton }.first!
+      let value = control.subviews.compactMap { $0 as? NSTextField }.first { $0 !== control.secureField }!
+      return (button, value)
+    }
+    let (passwordButton, passwordDisplay) = revealControls(passwordControl)
+    let (keyButton, keyDisplay) = revealControls(keyControl)
+    passwordControl.secureField.stringValue = "fixture-password"
+    require(passwordDisplay.isHidden && keyDisplay.isHidden && passwordButton.title == "查看" && keyButton.title == "查看",
+      "both credential rows initially hide their plain text")
+    keyButton.performClick(nil)
+    require(!keyDisplay.isHidden && keyDisplay.isEditable, "an empty key can be edited in the revealed field")
+    keyButton.performClick(nil)
+    passwordButton.performClick(nil)
+    require(passwordDisplay.stringValue == "fixture-password" && !passwordDisplay.isHidden && keyDisplay.isHidden,
+      "showing the password does not show the Google key")
+    passwordButton.performClick(nil)
+    require(passwordDisplay.stringValue.isEmpty && passwordDisplay.isHidden && !passwordControl.secureField.isHidden,
+      "hiding removes the temporary plain-text value and restores the secure editor")
+    window.makeFirstResponder(passwordControl.secureField)
+    require(passwordControl.secureField.currentEditor() != nil, "the password remains editable after hiding")
+    passwordControl.secureField.currentEditor()?.string = "edited-fixture-password"
+    passwordButton.performClick(nil)
+    require(passwordDisplay.stringValue == "edited-fixture-password", "showing the password reads the current edit")
+    require(passwordDisplay.isEditable && passwordDisplay.currentEditor() != nil,
+      "the visible password field accepts edits directly")
+    passwordDisplay.currentEditor()?.string = "visible-fixture-edit"
+    require(passwordControl.enteredValue == "visible-fixture-edit", "save can read an edit while the password is shown")
+
+    var replacementScans = 0
+    let wrapped = GoogleAuthenticatorPanel(secret: keyControl, username: name,
+      generate: { key, _, completion in completion(.success(key == payload ? "314159" : "271828")) },
+      readQR: { completion in replacementScans += 1; completion(payload) })
+    wrapped.start(enrollmentPayload: payload)
+    keyButton.performClick(nil)
+    require(!keyDisplay.isHidden && keyDisplay.stringValue == TOTPSecretPolicy.extractedSecret(from: payload) &&
+      keyControl.secureField.stringValue == payload && wrapped.code.stringValue == "314159",
+      "QR enrollment displays the underlying key and keeps the full URI for the authenticator")
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+    require(passwordDisplay.isHidden && passwordDisplay.stringValue.isEmpty && keyDisplay.isHidden && keyDisplay.stringValue.isEmpty &&
+      passwordControl.secureField.stringValue == "visible-fixture-edit" && keyControl.secureField.stringValue == payload,
+      "losing window focus hides both rows while preserving the values to save")
+    keyButton.performClick(nil)
+    require(keyDisplay.currentEditor() != nil && keyControl.enteredValue == payload,
+      "opening the imported key preserves the original enrollment URI")
+    keyDisplay.currentEditor()?.string = "GEZDGNBVGY3TQOJQ"
+    keyControl.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: keyDisplay))
+    require(keyControl.enteredValue == "GEZDGNBVGY3TQOJQ", "the revealed key is editable and exposes the new draft to save")
+    for _ in 0..<45 {
+      if wrapped.code.stringValue == "271828" { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    require(wrapped.code.stringValue == "271828", "the dynamic code uses the edited key before saving")
+    keyDisplay.currentEditor()?.string = ""
+    keyControl.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: keyDisplay))
+    keyButton.performClick(nil)
+    for _ in 0..<45 {
+      if wrapped.scanButton.isEnabled { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    require(keyControl.enteredValue.isEmpty && wrapped.scanButton.isEnabled && replacementScans == 0,
+      "deliberately clearing the key stays empty with a QR available")
+    wrapped.scanButton.performClick(nil)
+    require(replacementScans == 1 && keyControl.enteredValue == payload, "explicit scan replaces the cleared key on request")
+    keyButton.performClick(nil)
+    keyControl.removeFromSuperview()
+    require(keyDisplay.isHidden && keyDisplay.stringValue.isEmpty, "closing the credential view clears the revealed string")
+    wrapped.stop()
+
+    let pendingControl = AutoLoginSecretField(frame: NSRect(x: 0, y: 0, width: 315, height: 26), label: "Google 密钥", canEditWhenShown: true)
+    var pendingQR: ((String?) -> Void)?
+    let pending = GoogleAuthenticatorPanel(secret: pendingControl, username: name,
+      generate: { _, _, completion in completion(.success("314159")) }, readQR: { pendingQR = $0 })
+    pending.start()
+    require(pendingQR != nil, "a fresh empty key still begins automatic QR recognition")
+    pendingControl.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: pendingControl.secureField))
+    pendingQR?(payload)
+    require(pendingControl.enteredValue.isEmpty, "a pending QR result cannot change the key after manual input")
+    pending.stop()
+
+    let settings = NSAlert()
+    settings.messageText = "Test automatic login"
+    let submit = settings.addButton(withTitle: "保存")
+    settings.addButton(withTitle: "取消")
+    let validation = NSTextField(labelWithString: "")
+    validation.frame = NSRect(x: 0, y: 0, width: 360, height: 20)
+    settings.accessoryView = validation
+    var account = ""
+    var savedTestPassword: String?
+    var reply: NSApplication.ModalResponse?
+    let saveAction = AutoLoginSettingsSaveAction(button: submit, sheet: settings.window, message: validation) {
+      guard !account.isEmpty else { return "请填写后台账号" }
+      savedTestPassword = passwordControl.enteredValue
+      return nil
+    }
+    settings.beginSheetModal(for: window) { reply = $0 }
+    withExtendedLifetime(saveAction) {
+      submit.performClick(nil)
+      require(window.attachedSheet === settings.window && validation.stringValue == "请填写后台账号" &&
+        savedTestPassword == nil && passwordControl.enteredValue == "visible-fixture-edit",
+        "validation shows the missing-account message and preserves the draft in the sheet")
+      account = "fixture-user"
+      submit.performClick(nil)
+    }
+    for _ in 0..<30 {
+      if reply != nil { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    require(reply == .alertFirstButtonReturn && savedTestPassword == "visible-fixture-edit",
+      "after correcting the account, save commits the edited password and closes the sheet")
   }
 }

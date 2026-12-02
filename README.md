@@ -1,19 +1,18 @@
 # SMS Platform Workbench
 
-**公开精简版 v0.3.92**（macOS / Windows）。Windows 为未签名版。
+**公开精简版 v0.3.93**（macOS / Windows）。Windows 为未签名版。
 
 ## 下载
 
-- [macOS（Apple Silicon / Intel）](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SMS-Success-Monitor-macOS-universal.zip)
-- [Windows x64](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SMS-Success-Monitor-Windows-x64.zip)
+- [Mac 下载](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SMS-Success-Monitor-macOS-universal.zip)
+- [Windows 下载](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SMS-Success-Monitor-Windows-x64.zip)
 - [Android（保持 v0.3.85）](https://github.com/blake316026-byte/sms-success-monitor/releases/download/v0.3.85/SMS-Success-Monitor-Android.apk)
 - [macOS / Windows SHA-256 校验值](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SHA256SUMS.txt)
 
 ## 本次更新
 
-- macOS 可将同一平台反复拖到独立窗口，工作台保留原页。各窗口分别浏览。
-- macOS 自动登录设置显示当前 Google 动态码和更新倒计时。看到首次绑定二维码时，客户端可识别并填入密钥，确认后本地加密保存。
-- Windows x64 包继续提供现有精简版功能。Android 下载版本为 v0.3.85。
+- macOS 自动登录设置可查看和编辑密码、Google 密钥。输入 Google 密钥后，六位动态码随输入更新，也可以点击「复制验证码」。
+- 手动清空密钥后可直接保存，也可主动点「读取二维码」重新导入。保存校验在设置窗口显示，保留当前输入。
 
 ## 现有功能
 

@@ -2650,26 +2650,28 @@ final class MonitorController {
     alert.alertStyle = .informational
     alert.messageText = "\(target.displayName) 自动登录"
     alert.informativeText = "账号、密码、Google 密钥和 Token 只保存在本机加密文件中，不会上传数据库。"
-    alert.addButton(withTitle: "保存")
+    let saveButton = alert.addButton(withTitle: "保存")
     alert.addButton(withTitle: "删除配置")
     alert.addButton(withTitle: "取消")
 
-    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 450, height: 232))
-    let usernameField = NSTextField(frame: NSRect(x: 112, y: 196, width: 328, height: 26))
+    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 548, height: 252))
+    let usernameField = NSTextField(frame: NSRect(x: 112, y: 216, width: 426, height: 26))
     usernameField.stringValue = existing?.username ?? ""
     usernameField.placeholderString = "后台账号"
     usernameField.setAccessibilityLabel("后台账号")
 
-    let passwordField = NSSecureTextField(frame: NSRect(x: 112, y: 158, width: 328, height: 26))
+    let passwordControl = AutoLoginSecretField(frame: NSRect(x: 112, y: 178, width: 426, height: 26), label: "密码", canEditWhenShown: true)
+    let passwordField = passwordControl.secureField
     passwordField.stringValue = existing?.password ?? ""
     passwordField.placeholderString = "后台密码"
-    passwordField.setAccessibilityLabel("后台密码")
 
-    let totpField = NSSecureTextField(frame: NSRect(x: 112, y: 120, width: 218, height: 26))
+    let totpControl = AutoLoginSecretField(frame: NSRect(x: 112, y: 140, width: 315, height: 26), label: "Google 密钥", canEditWhenShown: true) {
+      TOTPSecretPolicy.extractedSecret(from: $0) ?? $0
+    }
+    let totpField = totpControl.secureField
     totpField.stringValue = existing?.totpSecret ?? ""
     totpField.placeholderString = "没有 Google 二次验证可留空"
-    totpField.setAccessibilityLabel("Google 密钥")
-    let authenticator = GoogleAuthenticatorPanel(secret: totpField, username: usernameField,
+    let authenticator = GoogleAuthenticatorPanel(secret: totpControl, username: usernameField,
       generate: { [automationRuntime] secret, timestamp, completion in
         automationRuntime.generateTOTP(secret: secret, timestamp: timestamp, completion: completion)
       }, readQR: { [weak self] completion in
@@ -2684,64 +2686,62 @@ final class MonitorController {
           completion(payload)
         }
       })
-    authenticator.scanButton.frame = NSRect(x: 336, y: 120, width: 105, height: 26)
-    authenticator.code.frame = NSRect(x: 112, y: 80, width: 103, height: 32)
-    authenticator.detail.frame = NSRect(x: 220, y: 85, width: 220, height: 20)
-    authenticator.notice.frame = NSRect(x: 112, y: 55, width: 328, height: 20)
+    authenticator.scanButton.frame = NSRect(x: 433, y: 140, width: 105, height: 26)
+    authenticator.code.frame = NSRect(x: 112, y: 100, width: 103, height: 32)
+    authenticator.detail.frame = NSRect(x: 220, y: 105, width: 203, height: 20)
+    authenticator.copyButton.frame = NSRect(x: 433, y: 102, width: 105, height: 26)
+    authenticator.notice.frame = NSRect(x: 112, y: 75, width: 328, height: 20)
 
     let enabledButton = NSButton(
       checkboxWithTitle: "Token 失效时自动登录并恢复监控",
       target: nil,
       action: nil
     )
-    enabledButton.frame = NSRect(x: 112, y: 27, width: 328, height: 24)
+    enabledButton.frame = NSRect(x: 112, y: 47, width: 328, height: 24)
     enabledButton.state = (existing?.autoLoginEnabled ?? true) ? .on : .off
 
     let tokenState = NSTextField(
       labelWithString: (existing?.token.isEmpty == false) ? "本地 Token：已保存" : "本地 Token：登录成功后自动保存"
     )
-    tokenState.frame = NSRect(x: 112, y: 2, width: 328, height: 20)
+    tokenState.frame = NSRect(x: 112, y: 22, width: 328, height: 20)
     tokenState.textColor = .secondaryLabelColor
     tokenState.font = .systemFont(ofSize: 11)
 
-    for (title, y) in [("账号", 200), ("密码", 162), ("Google 密钥", 124)] {
+    let saveMessage = NSTextField(labelWithString: "")
+    saveMessage.frame = NSRect(x: 112, y: 2, width: 426, height: 20)
+    saveMessage.textColor = .systemRed
+    saveMessage.font = .systemFont(ofSize: 11)
+
+    for (title, y) in [("账号", 220), ("密码", 182), ("Google 密钥", 144)] {
       let label = NSTextField(labelWithString: title)
       label.frame = NSRect(x: 0, y: CGFloat(y), width: 100, height: 20)
       label.alignment = .right
       accessory.addSubview(label)
     }
     accessory.addSubview(usernameField)
-    accessory.addSubview(passwordField)
-    accessory.addSubview(totpField)
-    for control in [authenticator.scanButton, authenticator.code, authenticator.detail, authenticator.notice] {
+    accessory.addSubview(passwordControl)
+    accessory.addSubview(totpControl)
+    for control in [authenticator.scanButton, authenticator.code, authenticator.detail, authenticator.copyButton, authenticator.notice] {
       accessory.addSubview(control)
     }
     accessory.addSubview(enabledButton)
     accessory.addSubview(tokenState)
+    accessory.addSubview(saveMessage)
     alert.accessoryView = accessory
 
-    alert.beginSheetModal(for: workspaceController.window) { [weak self] response in
-      authenticator.stop()
-      guard let self else { return }
-      if response == .alertSecondButtonReturn {
-        self.credentialStore.remove(moduleID: target.credentialID)
-        self.notifyCredentialsDidChange(target)
-        return
+    let sheet = alert.window
+    let saveAction = AutoLoginSettingsSaveAction(button: saveButton, sheet: sheet, message: saveMessage) { [weak self, weak sheet] in
+      guard let self else { return "客户端暂时无法保存设置。" }
+      let username = (usernameField.currentEditor()?.string ?? usernameField.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !username.isEmpty else {
+        sheet?.makeFirstResponder(usernameField)
+        return "请填写后台账号，已输入的密码会留在窗口内。"
       }
-      guard response == .alertFirstButtonReturn else { return }
-
-      let username = usernameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      let password = passwordField.stringValue
-      guard !username.isEmpty, !password.isEmpty else {
-        self.showCredentialError("账号和密码不能为空。")
-        return
-      }
-      let totpSecret = totpField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      let password = passwordControl.enteredValue
+      guard !password.isEmpty else { return "请填写后台密码。" }
+      let totpSecret = totpControl.enteredValue.trimmingCharacters(in: .whitespacesAndNewlines)
       guard totpSecret.isEmpty || TOTPSecretPolicy.isValid(totpSecret) else {
-        self.showCredentialError(
-          "Google 密钥格式无效。请填写原始 Base32 密钥或完整 otpauth:// 链接，不能填写动态验证码或其他文字。"
-        )
-        return
+        return "Google 密钥格式无效，请填写 Base32 密钥或 otpauth 链接。"
       }
       let profile = LocalLoginProfile(
         username: username,
@@ -2754,25 +2754,29 @@ final class MonitorController {
         self.credentialStore.save(profile, for: target.credentialID),
         self.credentialStore.profile(for: target.credentialID) == profile
       else {
-        self.showCredentialError("无法写入或读取本机加密配置文件，请检查应用数据目录权限。")
-        return
+        return "无法保存本机加密配置，请检查应用数据目录权限。"
       }
-      self.notifyCredentialsDidChange(target)
+      return nil
+    }
+    alert.beginSheetModal(for: workspaceController.window) { [weak self] response in
+      withExtendedLifetime(saveAction) {
+        passwordControl.hideValue()
+        totpControl.hideValue()
+        authenticator.stop()
+        guard let self else { return }
+        if response == .alertSecondButtonReturn {
+          self.credentialStore.remove(moduleID: target.credentialID)
+        } else if response != .alertFirstButtonReturn {
+          return
+        }
+        self.notifyCredentialsDidChange(target)
+      }
     }
     authenticator.start(enrollmentPayload: enrollmentPayload)
   }
 
   private func notifyCredentialsDidChange(_ target: PlatformAutoLoginTarget) {
     monitorsByID[target.credentialID]?.credentialsDidChange()
-  }
-
-  private func showCredentialError(_ message: String) {
-    let alert = NSAlert()
-    alert.alertStyle = .warning
-    alert.messageText = "自动登录配置未保存"
-    alert.informativeText = message
-    alert.addButton(withTitle: "知道了")
-    alert.beginSheetModal(for: workspaceController.window)
   }
 
   private func handle(

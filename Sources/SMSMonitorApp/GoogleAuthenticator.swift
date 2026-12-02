@@ -126,21 +126,26 @@ final class GoogleAuthenticatorPanel: NSObject {
   let detail = NSTextField(labelWithString: "")
   let notice = NSTextField(labelWithString: "")
   let scanButton = NSButton(title: "读取二维码", target: nil, action: nil)
+  let copyButton = NSButton(title: "复制验证码", target: nil, action: nil)
 
-  private let secret: NSSecureTextField
+  private let secret: AutoLoginSecretField
   private let username: NSTextField
   private let generate: Generate
   private let readQR: ReadQR
+  private let pasteboard: NSPasteboard
   private var timer: Timer?
   private var refreshKey = ""
   private var qrRequest: UUID?
   private var nextScan = Date.distantPast
+  private var allowsAutomaticScan = false
 
-  init(secret: NSSecureTextField, username: NSTextField, generate: @escaping Generate, readQR: @escaping ReadQR) {
+  init(secret: AutoLoginSecretField, username: NSTextField, pasteboard: NSPasteboard = .general,
+    generate: @escaping Generate, readQR: @escaping ReadQR) {
     self.secret = secret
     self.username = username
     self.generate = generate
     self.readQR = readQR
+    self.pasteboard = pasteboard
     super.init()
     code.font = .monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
     code.textColor = .controlAccentColor
@@ -152,10 +157,15 @@ final class GoogleAuthenticatorPanel: NSObject {
     scanButton.target = self
     scanButton.action = #selector(scanManually)
     scanButton.bezelStyle = .rounded
+    copyButton.target = self
+    copyButton.action = #selector(copyCurrentCode)
+    copyButton.bezelStyle = .rounded
+    copyButton.isEnabled = false
   }
 
   func start(enrollmentPayload: String? = nil) {
-    if let enrollmentPayload, text(secret).isEmpty { fill(enrollmentPayload) }
+    if let enrollmentPayload, key.isEmpty { fill(enrollmentPayload) }
+    allowsAutomaticScan = key.isEmpty
     let tick = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in self?.update() }
     timer = tick
     RunLoop.main.add(tick, forMode: .common)
@@ -168,17 +178,23 @@ final class GoogleAuthenticatorPanel: NSObject {
     qrRequest = nil
     refreshKey = ""
     code.stringValue = "—"
+    copyButton.isEnabled = false
+    copyButton.title = "复制验证码"
   }
 
   private func text(_ field: NSTextField) -> String {
     (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  private var key: String { secret.enteredValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+
   private func update() {
-    let key = text(secret)
+    let key = self.key
     scanButton.isEnabled = key.isEmpty && qrRequest == nil
     guard TOTPSecretPolicy.isValid(key) else {
       code.stringValue = "—"
+      copyButton.isEnabled = false
+      copyButton.title = "复制验证码"
       detail.stringValue = key.isEmpty ? "输入或读取密钥后显示" : "密钥格式无效"
       refreshKey = ""
       if key.isEmpty, Date() >= nextScan, qrRequest == nil { scan(manual: false) }
@@ -192,23 +208,44 @@ final class GoogleAuthenticatorPanel: NSObject {
     guard request != refreshKey else { return }
     refreshKey = request
     code.stringValue = "—"
+    copyButton.isEnabled = false
+    copyButton.title = "复制验证码"
     generate(key, now) { [weak self] result in
-      guard let self, self.timer != nil, self.refreshKey == request, self.text(self.secret) == key,
+      guard let self, self.timer != nil, self.refreshKey == request, self.key == key,
         Int(Date().timeIntervalSince1970) / 30 == cycle else { return }
       guard let value = try? result.get(), value.range(of: #"^\d{6}$"#, options: .regularExpression) != nil else {
         self.detail.stringValue = "验证码暂不可用"
         return
       }
       self.code.stringValue = value
+      self.copyButton.isEnabled = true
+    }
+  }
+
+  @objc private func copyCurrentCode() {
+    let now = Date().timeIntervalSince1970
+    let cycle = Int(now) / 30
+    let value = code.stringValue
+    guard timer != nil, copyButton.isEnabled, refreshKey == "\(cycle)\u{0}\(key)",
+      value.range(of: #"^\d{6}$"#, options: .regularExpression) != nil else { return }
+    pasteboard.clearContents()
+    guard pasteboard.setString(value, forType: .string) else { return }
+    copyButton.title = "已复制"
+    let changeCount = pasteboard.changeCount
+    let secondsUntilRefresh = Double((cycle + 1) * 30) - now
+    DispatchQueue.main.asyncAfter(deadline: .now() + secondsUntilRefresh) { [pasteboard] in
+      if pasteboard.changeCount == changeCount { pasteboard.clearContents() }
     }
   }
 
   @objc private func scanManually() { scan(manual: true) }
 
   private func scan(manual: Bool) {
-    guard timer != nil, text(secret).isEmpty, qrRequest == nil else { return }
+    guard timer != nil, key.isEmpty, qrRequest == nil else { return }
+    guard manual || (allowsAutomaticScan && secret.editRevision == 0 && !secret.isEditing) else { return }
     let request = UUID()
     let account = text(username)
+    let editRevision = secret.editRevision
     qrRequest = request
     nextScan = Date().addingTimeInterval(2)
     if manual { notice.stringValue = "正在读取绑定二维码…" }
@@ -220,7 +257,8 @@ final class GoogleAuthenticatorPanel: NSObject {
     readQR { [weak self] payload in
       guard let self, self.qrRequest == request else { return }
       self.qrRequest = nil
-      guard self.timer != nil, self.text(self.secret).isEmpty, self.text(self.username) == account else { return }
+      guard self.timer != nil, self.key.isEmpty, self.text(self.username) == account,
+        self.secret.editRevision == editRevision, manual || !self.secret.isEditing else { return }
       guard let payload else {
         if manual { self.notice.stringValue = "请在当前平台打开 Google 绑定二维码" }
         return
@@ -231,8 +269,7 @@ final class GoogleAuthenticatorPanel: NSObject {
   }
 
   private func fill(_ payload: String) {
-    secret.currentEditor()?.string = payload
-    secret.stringValue = payload
+    secret.fill(payload)
     let path = URLComponents(string: payload)?.path ?? ""
     let label = String(path.dropFirst()).components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ").prefix(56)
     notice.stringValue = label.isEmpty ? "二维码已填入，请核对账号后保存" : "已读取 \(label)，请核对后保存"
