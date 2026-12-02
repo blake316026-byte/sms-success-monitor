@@ -1,2 +1,2 @@
-6e26cce02686752dc36377472f300271e5579cfc3b5d5dccbec345b36759948b  SMS-Success-Monitor-macOS-universal.zip
-76a62e6ed5bc77c071426777942b448f57e7c37bb8563f9df80021dce25f4786  SMS-Success-Monitor-Windows-x64.zip
+ffb19caf47f2727b4b4329ccd55777e2b9a5329eadd07ef3f5d2e1c89ab007a9  SMS-Success-Monitor-macOS-universal.zip
+c661762ef2182b237223d72210e0eabe94b737c214ca710b037b7427f920c3e3  SMS-Success-Monitor-Windows-x64.zip
