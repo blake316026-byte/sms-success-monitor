@@ -2424,6 +2424,8 @@ final class MonitorController {
   private var activityToken: NSObjectProtocol?
   private var hasStarted = false
   private var healthCheckWorkItem: DispatchWorkItem?
+  private let googleEnrollment = GoogleEnrollmentProbe()
+  private var googleEnrollmentTimer: Timer?
   private var disabledModuleIDs: Set<String>
   private var disabledFinancialModuleIDs: Set<String>
 
@@ -2521,6 +2523,7 @@ final class MonitorController {
 
   deinit {
     healthCheckWorkItem?.cancel()
+    googleEnrollmentTimer?.invalidate()
     if let activityToken {
       ProcessInfo.processInfo.endActivity(activityToken)
     }
@@ -2529,6 +2532,11 @@ final class MonitorController {
   func start() {
     hasStarted = true
     workspaceController.show(moduleID: orderedMonitorIDs.first)
+    let enrollmentTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+      self?.checkGoogleEnrollment()
+    }
+    googleEnrollmentTimer = enrollmentTimer
+    RunLoop.main.add(enrollmentTimer, forMode: .common)
     for monitorID in orderedMonitorIDs {
       monitorsByID[monitorID]?.startAuthenticationOnly()
     }
@@ -2550,6 +2558,9 @@ final class MonitorController {
   }
 
   func stop() {
+    hasStarted = false
+    googleEnrollmentTimer?.invalidate()
+    googleEnrollmentTimer = nil
     healthCheckWorkItem?.cancel()
     healthCheckWorkItem = nil
     for monitor in monitorsByID.values {
@@ -2607,7 +2618,32 @@ final class MonitorController {
     }
   }
 
-  private func showAutoLoginSettings(target: PlatformAutoLoginTarget) {
+  private func googleEnrollmentContext(_ page: PlatformPageDescriptor?) -> GoogleEnrollmentProbe.Context? {
+    guard let page, page.webView.window === workspaceController.window,
+      let url = GoogleSetupQR.enrollmentURL(in: page.webView, configuredURL: page.startURL) else { return nil }
+    let profile = credentialStore.profile(for: page.credentialID)
+    guard profile?.totpSecret.isEmpty != false else { return nil }
+    return .init(credentialID: page.credentialID, username: profile?.username, view: ObjectIdentifier(page.webView), url: url)
+  }
+
+  private func checkGoogleEnrollment() {
+    let page = workspaceController.selectedPageDescriptor
+    let context = googleEnrollmentContext(page)
+    googleEnrollment.check(context, isForeground: { [weak self] in
+      guard let self, self.hasStarted, NSApp.isActive, self.workspaceController.window.isKeyWindow,
+        self.workspaceController.window.attachedSheet == nil else { return false }
+      return self.googleEnrollmentContext(self.workspaceController.selectedPageDescriptor) == context
+    }, read: { completion in
+      guard let page else { completion(nil); return }
+      GoogleSetupQR.read(view: page.webView, configuredURL: page.startURL, completion: completion)
+    }, present: { [weak self] context, payload in
+      guard let self, let page else { return }
+      self.showAutoLoginSettings(target: .init(credentialID: context.credentialID, displayName: page.displayName,
+        monitorID: self.monitorsByID[context.credentialID]?.configuration.id), enrollmentPayload: payload)
+    })
+  }
+
+  private func showAutoLoginSettings(target: PlatformAutoLoginTarget, enrollmentPayload: String? = nil) {
     let existing = credentialStore.profile(for: target.credentialID)
 
     let alert = NSAlert()
@@ -2618,21 +2654,40 @@ final class MonitorController {
     alert.addButton(withTitle: "删除配置")
     alert.addButton(withTitle: "取消")
 
-    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 450, height: 174))
-    let usernameField = NSTextField(frame: NSRect(x: 112, y: 138, width: 328, height: 26))
+    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 450, height: 232))
+    let usernameField = NSTextField(frame: NSRect(x: 112, y: 196, width: 328, height: 26))
     usernameField.stringValue = existing?.username ?? ""
     usernameField.placeholderString = "后台账号"
     usernameField.setAccessibilityLabel("后台账号")
 
-    let passwordField = NSSecureTextField(frame: NSRect(x: 112, y: 100, width: 328, height: 26))
+    let passwordField = NSSecureTextField(frame: NSRect(x: 112, y: 158, width: 328, height: 26))
     passwordField.stringValue = existing?.password ?? ""
     passwordField.placeholderString = "后台密码"
     passwordField.setAccessibilityLabel("后台密码")
 
-    let totpField = NSSecureTextField(frame: NSRect(x: 112, y: 62, width: 328, height: 26))
+    let totpField = NSSecureTextField(frame: NSRect(x: 112, y: 120, width: 218, height: 26))
     totpField.stringValue = existing?.totpSecret ?? ""
     totpField.placeholderString = "没有 Google 二次验证可留空"
     totpField.setAccessibilityLabel("Google 密钥")
+    let authenticator = GoogleAuthenticatorPanel(secret: totpField, username: usernameField,
+      generate: { [automationRuntime] secret, timestamp, completion in
+        automationRuntime.generateTOTP(secret: secret, timestamp: timestamp, completion: completion)
+      }, readQR: { [weak self] completion in
+        guard let self, self.workspaceController.selectedCredentialID == target.credentialID,
+          let page = self.workspaceController.pageDescriptors().first(where: { $0.credentialID == target.credentialID }),
+          page.webView.window === self.workspaceController.window else { completion(nil); return }
+        GoogleSetupQR.read(view: page.webView, configuredURL: page.startURL) { [weak self] payload in
+          guard let self, self.workspaceController.selectedCredentialID == target.credentialID,
+            self.workspaceController.pageDescriptors().contains(where: {
+              $0.credentialID == target.credentialID && $0.startURL == page.startURL && $0.webView === page.webView
+            }) else { completion(nil); return }
+          completion(payload)
+        }
+      })
+    authenticator.scanButton.frame = NSRect(x: 336, y: 120, width: 105, height: 26)
+    authenticator.code.frame = NSRect(x: 112, y: 80, width: 103, height: 32)
+    authenticator.detail.frame = NSRect(x: 220, y: 85, width: 220, height: 20)
+    authenticator.notice.frame = NSRect(x: 112, y: 55, width: 328, height: 20)
 
     let enabledButton = NSButton(
       checkboxWithTitle: "Token 失效时自动登录并恢复监控",
@@ -2649,7 +2704,7 @@ final class MonitorController {
     tokenState.textColor = .secondaryLabelColor
     tokenState.font = .systemFont(ofSize: 11)
 
-    for (title, y) in [("账号", 142), ("密码", 104), ("Google 密钥", 66)] {
+    for (title, y) in [("账号", 200), ("密码", 162), ("Google 密钥", 124)] {
       let label = NSTextField(labelWithString: title)
       label.frame = NSRect(x: 0, y: CGFloat(y), width: 100, height: 20)
       label.alignment = .right
@@ -2658,11 +2713,15 @@ final class MonitorController {
     accessory.addSubview(usernameField)
     accessory.addSubview(passwordField)
     accessory.addSubview(totpField)
+    for control in [authenticator.scanButton, authenticator.code, authenticator.detail, authenticator.notice] {
+      accessory.addSubview(control)
+    }
     accessory.addSubview(enabledButton)
     accessory.addSubview(tokenState)
     alert.accessoryView = accessory
 
     alert.beginSheetModal(for: workspaceController.window) { [weak self] response in
+      authenticator.stop()
       guard let self else { return }
       if response == .alertSecondButtonReturn {
         self.credentialStore.remove(moduleID: target.credentialID)
@@ -2700,6 +2759,7 @@ final class MonitorController {
       }
       self.notifyCredentialsDidChange(target)
     }
+    authenticator.start(enrollmentPayload: enrollmentPayload)
   }
 
   private func notifyCredentialsDidChange(_ target: PlatformAutoLoginTarget) {

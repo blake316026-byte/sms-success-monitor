@@ -4,8 +4,10 @@ import WebKit
 final class DetachedPlatformTitleButton: NSButton, NSDraggingSource {
   static let pasteboardType = NSPasteboard.PasteboardType("com.local.sms-monitor.detached-platform")
   let dragID = UUID().uuidString
+  var canDragBack = true
 
   override func mouseDown(with event:NSEvent) {
+    guard canDragBack else { super.mouseDown(with: event); return }
     guard let window else { return }
     while let next=window.nextEvent(matching:[.leftMouseDragged,.leftMouseUp]) {
       if next.type == .leftMouseUp { return }
@@ -18,6 +20,7 @@ final class DetachedPlatformTitleButton: NSButton, NSDraggingSource {
   override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
 
   override func mouseDragged(with event: NSEvent) {
+    guard canDragBack else { return }
     let data = NSPasteboardItem()
     data.setString(dragID, forType: Self.pasteboardType)
     let item = NSDraggingItem(pasteboardWriter: data)
@@ -37,15 +40,18 @@ final class DetachedPlatformTitleButton: NSButton, NSDraggingSource {
 final class DetachedPlatformWindowController: NSWindowController, NSWindowDelegate {
   let contentHost = NSView()
   let titleButton = DetachedPlatformTitleButton()
+  let controlID = UUID()
+  private(set) var wasKeyWindow = false
   var webView: (() -> WKWebView?)?
   var onReturn: (() -> Bool)?
   private let back = NSButton(), forward = NSButton(), reload = NSButton(), merge = NSButton()
 
-  init(name: String, country: String) {
+  init(name: String, country: String, copyNumber: Int? = nil) {
     let window = NSWindow(contentRect: NSRect(x:0,y:0,width:1000,height:760),
       styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    self.copyNumber = copyNumber
     super.init(window:window)
-    window.title = name + " · " + Self.countryName(country)
+    window.title = Self.title(name: name, country: country, copyNumber: copyNumber)
     window.minSize = NSSize(width:620,height:500)
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
@@ -58,7 +64,8 @@ final class DetachedPlatformWindowController: NSWindowController, NSWindowDelega
     titleButton.image = NSImage(systemSymbolName:"macwindow",accessibilityDescription:"平台窗口")
     titleButton.imagePosition = .imageLeading
     titleButton.lineBreakMode = .byTruncatingTail
-    titleButton.toolTip = "拖回主窗口标签栏"
+    titleButton.canDragBack = copyNumber == nil
+    if copyNumber == nil { titleButton.toolTip = "拖回主窗口标签栏" }
     titleButton.setContentCompressionResistancePriority(.defaultLow, for:.horizontal)
     let toolbar = NSStackView(views:[titleButton,back,forward,reload,merge])
     toolbar.orientation = .horizontal; toolbar.spacing = 6
@@ -67,7 +74,8 @@ final class DetachedPlatformWindowController: NSWindowController, NSWindowDelega
       (back,"chevron.left","返回",#selector(goBack)),
       (forward,"chevron.right","前进",#selector(goForward)),
       (reload,"arrow.clockwise","刷新",#selector(reloadPage)),
-      (merge,"rectangle.on.rectangle","放回主窗口",#selector(returnPage))
+      (merge, copyNumber == nil ? "rectangle.on.rectangle" : "xmark",
+        copyNumber == nil ? "放回主窗口" : "关闭独立窗口", #selector(returnPage))
     ] {
       button.bezelStyle = .texturedRounded
       button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:label)
@@ -93,9 +101,10 @@ final class DetachedPlatformWindowController: NSWindowController, NSWindowDelega
     root.layoutSubtreeIfNeeded()
   }
 
+  private let copyNumber: Int?
   required init?(coder:NSCoder) { nil }
   func update(name:String,country:String) {
-    window?.title = name + " · " + Self.countryName(country)
+    window?.title = Self.title(name: name, country: country, copyNumber: copyNumber)
     titleButton.title = window?.title ?? name
     let view=webView?()
     window?.subtitle = view?.url?.host ?? ""
@@ -103,8 +112,12 @@ final class DetachedPlatformWindowController: NSWindowController, NSWindowDelega
     forward.isEnabled = view?.canGoForward == true
     reload.image = NSImage(systemSymbolName:view?.isLoading == true ? "xmark" : "arrow.clockwise",accessibilityDescription:"刷新或停止")
   }
+  private static func title(name: String, country: String, copyNumber: Int?) -> String {
+    let identity = name + " · " + countryName(country)
+    return copyNumber.map { identity + " · 窗口 \($0)" } ?? identity
+  }
   private static func countryName(_ code:String) -> String {
-    code
+    WorkspaceCountry.codes.firstIndex(of:code).map { WorkspaceCountry.names[$0] } ?? code
   }
   @objc private func goBack() {
     guard let view=webView?(), !PlatformPageOperationActivity.isInUse(view) else { NSSound.beep(); return }
@@ -119,6 +132,7 @@ final class DetachedPlatformWindowController: NSWindowController, NSWindowDelega
     if view.isLoading { view.stopLoading() } else { view.reload() }
   }
   @objc private func returnPage() { _ = onReturn?() }
+  func windowDidBecomeKey(_ notification: Notification) { wasKeyWindow = true }
   func windowShouldClose(_ sender:NSWindow) -> Bool {
     _ = onReturn?()
     return false

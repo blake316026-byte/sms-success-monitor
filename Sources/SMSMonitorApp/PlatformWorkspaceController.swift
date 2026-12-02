@@ -119,6 +119,7 @@ private final class PlatformPageViewController: NSViewController, WKNavigationDe
   var pageName: String
   var startURL: URL
   var onNavigationStateChange: (() -> Void)?
+  var onNavigationFinished: ((WKNavigation?) -> Void)?
   private var isPerformanceActive = false
   private weak var detachedHost: NSView?
   private var detachedPlaceholder: NSButton?
@@ -278,6 +279,13 @@ private final class PlatformPageViewController: NSViewController, WKNavigationDe
 
   func webView(
     _ webView: WKWebView,
+    didFinish navigation: WKNavigation!
+  ) {
+    onNavigationFinished?(navigation)
+  }
+
+  func webView(
+    _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
@@ -318,6 +326,85 @@ private final class PlatformPageViewController: NSViewController, WKNavigationDe
     didBecome download: WKDownload
   ) {
     PlatformDownloadCoordinator.shared.attach(download)
+  }
+}
+
+@MainActor
+private final class PlatformIndependentWindow {
+  let credentialID: String
+  let number: Int
+  let controller: DetachedPlatformWindowController
+  let page: PlatformPageViewController
+  private var pendingLoad: DispatchWorkItem?
+  private var preparing = false
+
+  init(source: PlatformPageViewController, country: String, number: Int, uiDelegate: WKUIDelegate) {
+    credentialID = source.credentialID
+    self.number = number
+    controller = DetachedPlatformWindowController(name: source.pageName, country: country, copyNumber: number)
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = source.webView.configuration.websiteDataStore
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let view = WKWebView(frame: controller.contentHost.bounds, configuration: configuration)
+    view.uiDelegate = uiDelegate
+    page = PlatformPageViewController(name: source.pageName, startURL: source.startURL, webView: view)
+    page.view.frame = controller.contentHost.bounds
+    page.view.autoresizingMask = [.width, .height]
+    controller.contentHost.addSubview(page.view)
+    page.setPerformanceActive(true)
+    controller.webView = { [weak view] in view }
+    page.onNavigationStateChange = { [weak self] in
+      guard let self else { return }
+      self.controller.update(name: self.page.pageName, country: country)
+    }
+  }
+
+  func open(from source: WKWebView, expectedUser: String, origin: URL) {
+    let current = source.url
+    let start = page.startURL
+    let destination = current.flatMap { PlatformWindowSession.canCopy($0, from: start) ? $0 : nil } ?? start
+    let view = page.webView
+    guard let current, !source.isLoading, PlatformWindowSession.canCopy(current, from: start) else {
+      view.load(URLRequest(url: destination))
+      return
+    }
+    preparing = true
+    let load = DispatchWorkItem { [weak self] in
+      guard let self, self.preparing else { return }
+      self.finishPreparing()
+      self.page.webView.load(URLRequest(url: destination))
+    }
+    pendingLoad = load
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: load)
+    let siteOrigin = origin.absoluteString
+    source.callAsyncJavaScript(PlatformWindowSession.capture,
+      arguments: ["siteOrigin": siteOrigin, "expectedUser": expectedUser], in: nil, in: .page) { [weak self, weak source] result in
+      guard let self, self.preparing else { return }
+      guard source?.url == current, source?.isLoading == false,
+        let fields = (try? result.get()) as? [String: String], !fields.isEmpty,
+        let data = try? JSONEncoder().encode(fields), data.count <= 512_000 else { load.perform(); return }
+      // A local blank document sets session storage before the real page starts.
+      // The temporary values are arguments to that document, not a persistent user script.
+      let bootstrap = view.loadHTMLString("<!doctype html><meta charset=utf-8>", baseURL: origin)
+      self.page.onNavigationFinished = { [weak self, weak view] navigation in
+        guard let self, self.preparing, let view, navigation === bootstrap, view.url == origin else { return }
+        self.page.onNavigationFinished = nil
+        view.callAsyncJavaScript(PlatformWindowSession.apply,
+          arguments: ["siteOrigin": siteOrigin, "fields": fields], in: nil, in: .page) { _ in load.perform() }
+      }
+    }
+  }
+
+  private func finishPreparing() {
+    preparing = false
+    pendingLoad?.cancel()
+    pendingLoad = nil
+    page.onNavigationFinished = nil
+  }
+
+  func stop() {
+    finishPreparing()
+    page.webView.stopLoading()
   }
 }
 
@@ -400,6 +487,7 @@ private final class WrappingTabBarView: NSView, NSMenuDelegate {
   var onDragEnded: (() -> Void)?
   var onDetach: ((NSTabViewItem, NSPoint) -> Void)?
   var onToggleDetached: ((Int) -> Void)?
+  var onOpenIndependent: ((Int) -> Void)?
   var onReceiveDetached: ((NSDraggingInfo) -> Bool)?
   var isDetached: ((NSTabViewItem) -> Bool)?
   var isDragging: Bool { dragStartIndex != nil }
@@ -452,6 +540,10 @@ private final class WrappingTabBarView: NSView, NSMenuDelegate {
     menu.delegate=self
     let action=NSMenuItem(title:"移出 / 放回主窗口",action:#selector(toggleDetached(_:)),keyEquivalent:"")
     action.target=self; action.representedObject=item; menu.addItem(action)
+    let open = NSMenuItem(title: "在独立窗口打开", action: #selector(openIndependent(_:)), keyEquivalent: "")
+    open.target = self
+    open.representedObject = item
+    menu.addItem(open)
     button.menu=menu
     addSubview(button)
     return button
@@ -540,9 +632,14 @@ private final class WrappingTabBarView: NSView, NSMenuDelegate {
       let index=items.firstIndex(where: { $0 === item }) else { return }
     onToggleDetached?(index)
   }
+  @objc private func openIndependent(_ sender: NSMenuItem) {
+    guard let item = sender.representedObject as? NSTabViewItem,
+      let index = items.firstIndex(where: { $0 === item }) else { return }
+    onOpenIndependent?(index)
+  }
   func menuWillOpen(_ menu:NSMenu) {
     guard let action=menu.items.first, let item=action.representedObject as? NSTabViewItem else { return }
-    action.title = isDetached?(item) == true ? "放回主窗口" : "在独立窗口打开"
+    action.title = isDetached?(item) == true ? "放回主窗口" : "移动原页到独立窗口"
   }
   override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation {
     sender.draggingSource is DetachedPlatformTitleButton ? .move : []
@@ -689,6 +786,7 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
   var onPageOrderChanged: (([String]) -> Void)?
   var onSelectedPageChanged: ((String?) -> Void)?
   private var detachedWindows: [String:DetachedPlatformWindowController] = [:]
+  private var independentWindows: [UUID: PlatformIndependentWindow] = [:]
   private let isLayoutTest: Bool
 
   private enum ToolbarIdentifier {
@@ -852,6 +950,7 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     for page in pages {
       page.webView.stopLoading()
     }
+    for copy in independentWindows.values { copy.stop() }
   }
 
   func pageDescriptors() -> [PlatformPageDescriptor] {
@@ -901,7 +1000,11 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     }
     workspaceContainer.tabBar.onDetach = { [weak self] item,point in
       guard let self, let page=item.viewController as? PlatformPageViewController else { return }
-      _ = self.detachPage(page,at:point)
+      self.openIndependentWindow(for: page, at: point)
+    }
+    workspaceContainer.tabBar.onOpenIndependent = { [weak self] index in
+      guard let self, self.visiblePageIndices.indices.contains(index) else { return }
+      self.openIndependentWindow(for: self.pages[self.visiblePageIndices[index]])
     }
     workspaceContainer.tabBar.onToggleDetached = { [weak self] index in
       guard let self, self.pages.indices.contains(index) else { return }
@@ -1163,6 +1266,10 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     selectedPage?.credentialID
   }
 
+  var selectedPageDescriptor: PlatformPageDescriptor? {
+    selectedPage.map(Self.descriptor)
+  }
+
   private var movingPlatformIDs = Set<String>()
 
   var activeCredentialIDs: Set<String> {
@@ -1183,6 +1290,33 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     guard value == source.dragID,
       let id=detachedWindows.first(where:{ $0.value.titleButton === source })?.key else { return false }
     return returnDetachedPage(id)
+  }
+
+  private func openIndependentWindow(for page: PlatformPageViewController, at point: NSPoint? = nil) {
+    guard let origin = PlatformWindowSession.origin(page.startURL) else { NSSound.beep(); return }
+    let existing = independentWindows.values.filter { $0.credentialID == page.credentialID }
+    let number = (existing.map(\.number).max() ?? 1) + 1
+    let copy = PlatformIndependentWindow(source: page, country: country(for: page), number: number, uiDelegate: self)
+    let id = copy.controller.controlID
+    independentWindows[id] = copy
+    copy.controller.onReturn = { [weak self] in self?.closeIndependentWindow(id) ?? false }
+    let account = orderCredentialStore.profile(for: page.credentialID)?.username ?? ""
+    copy.open(from: page.webView, expectedUser: account, origin: origin)
+    if let panel = copy.controller.window { placeDetachedWindow(panel, at: point, activate: true) }
+  }
+
+  private func closeIndependentWindow(_ id: UUID) -> Bool {
+    guard let copy = independentWindows[id], let panel = copy.controller.window,
+      panel.attachedSheet == nil, !PlatformPageOperationActivity.isInUse(copy.page.webView) else {
+      NSSound.beep()
+      return false
+    }
+    independentWindows[id] = nil
+    copy.stop()
+    copy.controller.onReturn = nil
+    panel.delegate = nil
+    panel.close()
+    return true
   }
 
   private func movePageSafely(_ page:PlatformPageViewController, perform:@escaping ()->Void) -> Bool {
@@ -1254,17 +1388,23 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     if !isLayoutTest, page.webView.url == nil, !page.webView.isLoading { page.webView.load(URLRequest(url:page.startURL)) }
     updateDetachedPage(page)
     syncWrappingTabBar(); updateToolbar()
-    if let panel=detached.window {
-      if let point, let screen=NSScreen.screens.first(where:{ $0.frame.contains(point) }) {
-        var frame=panel.frame; let visible=screen.visibleFrame
-        frame.size.width=min(frame.width,visible.width); frame.size.height=min(frame.height,visible.height)
-        frame.origin.x=max(visible.minX,min(point.x-180,visible.maxX-frame.width))
-        frame.origin.y=max(visible.minY,min(point.y-frame.height+24,visible.maxY-frame.height))
-        panel.setFrame(frame,display:false)
-      } else { panel.center() }
-      if !isLayoutTest { panel.makeKeyAndOrderFront(nil) }
+    if let panel = detached.window { placeDetachedWindow(panel, at: point, activate: true) }
+  }
+
+  private func placeDetachedWindow(_ panel: NSWindow, at point: NSPoint?, activate: Bool) {
+    if let point, let screen=NSScreen.screens.first(where:{ $0.frame.contains(point) }) {
+      var frame=panel.frame; let visible=screen.visibleFrame
+      frame.size.width=min(frame.width,visible.width); frame.size.height=min(frame.height,visible.height)
+      frame.origin.x=max(visible.minX,min(point.x-180,visible.maxX-frame.width))
+      frame.origin.y=max(visible.minY,min(point.y-frame.height+24,visible.maxY-frame.height))
+      panel.setFrame(frame,display:false)
+    } else { panel.center() }
+    if !isCountryTest {
+      if activate { panel.makeKeyAndOrderFront(nil) }
+      else { panel.order(.below, relativeTo:window.windowNumber) }
     }
   }
+
 
   @discardableResult private func returnDetachedPage(_ id:String) -> Bool {
     guard let detached=detachedWindows[id], let page=pages.first(where:{ $0.credentialID == id }) else { return false }
