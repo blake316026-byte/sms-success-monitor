@@ -4,10 +4,8 @@
 
 ## 下载
 
-- [Mac 下载](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SMS-Success-Monitor-macOS-universal.zip)
-- [Windows 下载](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SMS-Success-Monitor-Windows-x64.zip)
+- [精简版下载页（Mac / Windows）](https://blake316026-byte.github.io/sms-success-monitor/download/)
 - [Android（保持 v0.3.85）](https://github.com/blake316026-byte/sms-success-monitor/releases/download/v0.3.85/SMS-Success-Monitor-Android.apk)
-- [macOS / Windows SHA-256 校验值](https://github.com/blake316026-byte/sms-success-monitor/releases/latest/download/SHA256SUMS.txt)
 
 ## 本次更新
 
