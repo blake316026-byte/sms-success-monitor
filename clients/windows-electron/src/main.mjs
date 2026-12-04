@@ -60,6 +60,7 @@ const sharedRoot = app.isPackaged
   : path.resolve(clientRoot, '../shared');
 app.setPath('userData', path.join(app.getPath('appData'), 'SMS Platform Workbench'));
 if(process.env.SMS_MONITOR_LOCAL_AUTOMATION_CHECK==='1'&&process.env.SMS_DISTRIBUTION_TEST_DIR)app.setPath('userData',process.env.SMS_DISTRIBUTION_TEST_DIR);
+app.setName('运营工作台');
 const modules = JSON.parse(fs.readFileSync(path.join(sharedRoot, 'modules.json'), 'utf8'));
 const loginAutomationSource = fs.readFileSync(
   path.join(sharedRoot, 'auto-login/login-page.js'),
@@ -1668,7 +1669,7 @@ function createWorkbenchWindow() {
     height: 800,
     minWidth: 620,
     minHeight: 620,
-    title: '后台工作台',
+    title: app.getName(),
     backgroundColor: '#ffffff',
     webPreferences: {
       preload: path.join(currentDirectory, 'preload.cjs'),
@@ -1692,7 +1693,7 @@ function createApplicationMenu() {
     {
       label: '文件',
       submenu: [
-        { label: '打开后台工作台', click: () => showWorkbench() },
+        { label: '打开运营工作台', click: () => showWorkbench() },
         { label: '全平台待处理订单', click: () => showReport('pending') },
         { label: '提现审核人员查询', click: () => showReport('reviewers') },
         { type: 'separator' },

@@ -76,7 +76,7 @@ export class PlatformMemory {
       // persistent Cookies/localStorage stay in the original per-platform partition.
       url.pathname='/.sms-monitor-memory-shell';url.search='';
       s.restoreURL=originalURL;s.compacted=true;s.compactedAt=this.now();s.lastProbe=0;
-      await wc.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><meta charset="utf-8"><title>SMS Workbench</title><script>window.__smsMonitorMemoryCompacted=true</script>'),{baseURLForDataURL:url.href});
+      await wc.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><meta charset="utf-8"><title>运营工作台</title><script>window.__smsMonitorMemoryCompacted=true</script>'),{baseURLForDataURL:url.href});
       this.changed();
     }catch{s.cooldown=this.now()+300000;}
     finally{s.transition=false;}

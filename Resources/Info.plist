@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>后台工作台（公开版）</string>
+    <string>运营工作台</string>
     <key>CFBundleExecutable</key>
     <string>SMSMonitorApp</string>
     <key>CFBundleIdentifier</key>
@@ -11,13 +11,13 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>SMS Platform Workbench</string>
+    <string>运营工作台</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.93</string>
+    <string>0.3.94</string>
     <key>CFBundleVersion</key>
-    <string>114</string>
+    <string>115</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

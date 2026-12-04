@@ -1,6 +1,6 @@
 {
   "name": "sms-success-monitor-windows",
-  "version": "0.3.93",
+  "version": "0.3.94",
   "description": "Public platform workbench without monitoring dashboards",
   "main": "src/main.mjs",
   "type": "module",

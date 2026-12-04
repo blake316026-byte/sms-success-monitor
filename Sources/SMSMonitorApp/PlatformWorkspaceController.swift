@@ -1027,7 +1027,7 @@ final class PlatformWorkspaceController: NSObject, NSToolbarDelegate, WKUIDelega
     }
     workspaceContainer.tabBar.onDragEnded = { [weak self] in self?.syncWrappingTabBar() }
     window.contentViewController = workspaceContainer
-    window.title = "后台工作台"
+    window.title = "运营工作台"
     updateWindowSubtitle()
     window.minSize = NSSize(width: 620, height: 520)
     window.isReleasedWhenClosed = false

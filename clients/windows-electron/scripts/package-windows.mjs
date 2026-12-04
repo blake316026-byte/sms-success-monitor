@@ -19,6 +19,7 @@ await fsPromises.mkdir(outputRoot, { recursive: true });
 const appPaths = await packager({
   dir: projectRoot,
   name: 'SMS Success Monitor',
+  win32metadata: { ProductName: '运营工作台', FileDescription: '运营工作台' },
   platform: 'win32',
   arch: 'x64',
   electronVersion: '43.1.0',
