@@ -50,6 +50,7 @@ await new Promise((resolve, reject) => {
   archive.pipe(output);
   archive.directory(appPaths[0], 'SMS Success Monitor');
   archive.file(path.join(clientRoot, 'WINDOWS.md'), {name:'README-Windows.txt'});
+  archive.file(path.join(projectRoot, 'scripts/Start-Workbench.cmd'), {name:'打开运营工作台.cmd'});
   archive.finalize();
 });
 
